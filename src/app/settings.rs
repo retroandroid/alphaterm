@@ -23,6 +23,8 @@ impl App {
         self.settings.scroll = 0.0;
         if self.settings.open {
             self.shortcuts.open = false;
+            self.shortcuts.recording = None;
+            self.shortcuts.message = None;
             self.settings.font_choices = config::monospace_families(&self.config.font.family);
         }
         self.request_redraw();

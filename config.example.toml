@@ -79,3 +79,21 @@ palette = [
 # font.size = 18.0
 # window = { opacity = 1.0, blur = false }
 # sidebar.visible = false
+
+# Keyboard shortcuts: click Shortcuts in the status bar, then click a binding to record it.
+# Changes apply to this window's active profile and save immediately. Each action's list
+# replaces its default bindings; [] disables it. Omitted actions keep their defaults.
+# Conflicting keys and unknown actions are rejected. Escape is reserved for cancel/close.
+# Modifiers: Ctrl, Shift, Alt, Super. Key names include Enter, PageUp, Equals, Minus,
+# LeftBracket, RightBracket, Backslash, Slash, Space and F1-F24. Names ignore case.
+#
+# [keybindings]
+# new_tab = ["Ctrl+Alt+T"]
+# split_vertical = ["Ctrl+Shift+D"]
+# toggle_settings = ["Ctrl+Shift+S"]
+# next_tab = ["Ctrl+Tab"]
+# previous_tab = ["Ctrl+Shift+Tab"]
+# copy = []
+#
+# [profiles.Work.keybindings]
+# new_tab = ["Super+T"]

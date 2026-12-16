@@ -39,6 +39,10 @@ pub struct Config {
     pub sidebar: SidebarConfig,
     pub shell: ShellConfig,
     pub colors: ColorsConfig,
+    /// Action names mapped to replacement shortcuts; an empty list disables an action.
+    pub keybindings: crate::shortcuts::Overrides,
+    #[serde(skip)]
+    pub bindings: Vec<crate::shortcuts::Binding>,
     pub scrollback: usize,
     /// Wgpu backend: "auto", "vulkan", "gl" or "dx12".
     pub gpu_backend: String,
@@ -59,6 +63,8 @@ impl Default for Config {
             sidebar: SidebarConfig::default(),
             shell: ShellConfig::default(),
             colors: ColorsConfig::default(),
+            keybindings: crate::shortcuts::Overrides::new(),
+            bindings: crate::shortcuts::resolve(&crate::shortcuts::Overrides::new()).expect("valid default shortcuts"),
             scrollback: 10_000,
             gpu_backend: "auto".into(),
             profile: String::new(),
@@ -261,12 +267,21 @@ pub fn config_path() -> PathBuf {
 /// Load the config file. `profile` picks the profile to layer over the base settings: `None`
 /// for the one named by the file's top-level `profile` key, `Some("")` for none.
 pub fn load(profile: Option<&str>) -> Config {
-    let path = config_path();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    parse(&text, profile).unwrap_or_else(|err| {
-        log::error!("Invalid config {}: {err}", path.display());
+    try_load(profile).unwrap_or_else(|err| {
+        log::error!("Invalid config {}: {err}", config_path().display());
         Config::default()
     })
+}
+
+/// Fallible loading, so live reload can keep the last working configuration.
+pub fn try_load(profile: Option<&str>) -> Result<Config, String> {
+    let path = config_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.to_string()),
+    };
+    parse(&text, profile)
 }
 
 /// Parse config text; see [`load`]. A broken or unknown profile is logged and skipped rather
@@ -307,6 +322,7 @@ pub fn parse(text: &str, profile: Option<&str>) -> Result<Config, String> {
     let mut cfg: Config = toml::Value::Table(root).try_into().map_err(|e: toml::de::Error| e.to_string())?;
     cfg.profile = active;
     cfg.profile_names = profiles.keys().cloned().collect();
+    cfg.bindings = crate::shortcuts::resolve(&cfg.keybindings)?;
     Ok(cfg)
 }
 
@@ -708,6 +724,19 @@ pub fn save_setting(profile: &str, section_name: &str, key: &str, value: Option<
     update_file(|text| setting_doc(text, profile, section_name, key, value))
 }
 
+/// Validate against the file on disk too, in case it changed while the editor was open.
+pub fn save_keybinding(profile: &str, action: &str, keys: Vec<String>) -> Result<(), String> {
+    let mut array = toml_edit::Array::new();
+    for key in keys {
+        array.push(key);
+    }
+    update_file(|text| {
+        let updated = setting_doc(text, profile, "keybindings", action, Some(array.into()))?;
+        parse(&updated, Some(profile))?;
+        Ok(updated)
+    })
+}
+
 fn setting_doc(text: &str, profile: &str, section_name: &str, key: &str, value: Option<toml_edit::Value>) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
     let root = section(&mut doc, profile)?;
@@ -910,6 +939,43 @@ pub fn monospace_families(current: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_overrides_inherit_and_round_trip_with_profiles() {
+        let text = r#"# keep this comment
+[keybindings]
+new_tab = ["Ctrl+Alt+T"]
+copy = []
+[profiles.Work.keybindings]
+new_tab = ["Super+T"]
+"#;
+        let base = parse(text, None).unwrap();
+        let work = parse(text, Some("Work")).unwrap();
+        assert_eq!(crate::shortcuts::labels(&base.bindings, crate::shortcuts::Action::NewTab), "Ctrl+Alt+T");
+        assert_eq!(crate::shortcuts::labels(&work.bindings, crate::shortcuts::Action::NewTab), "Super+T");
+        assert_eq!(crate::shortcuts::labels(&work.bindings, crate::shortcuts::Action::Copy), "Unassigned");
+        let mut keys = toml_edit::Array::new();
+        keys.push("Ctrl+Alt+N");
+        let saved = setting_doc(text, "Work", "keybindings", "new_tab", Some(keys.into())).unwrap();
+        assert!(saved.contains("# keep this comment"));
+        assert_eq!(parse(&saved, None).unwrap().keybindings, base.keybindings);
+        assert_eq!(
+            crate::shortcuts::labels(&parse(&saved, Some("Work")).unwrap().bindings, crate::shortcuts::Action::NewTab),
+            "Ctrl+Alt+N"
+        );
+    }
+
+    #[test]
+    fn invalid_shortcut_maps_are_reported() {
+        for text in [
+            "[keybindings]\nnew_tab = [\"Ctrl+Shift+C\"]",
+            "[keybindings]\nnew_tab = [\"Ctrl+Bogus\"]",
+            "[keybindings]\nunknown_action = []",
+            "[keybindings]\nnew_tab = \"Ctrl+T\"",
+        ] {
+            assert!(parse(text, None).is_err(), "{text}");
+        }
+    }
 
     #[test]
     fn profiles_are_not_saved_over_a_list() {

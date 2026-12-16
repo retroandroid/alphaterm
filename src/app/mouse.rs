@@ -325,7 +325,8 @@ impl App {
                     | Hit::SettingsNewProfile
                     | Hit::SettingsDeleteProfile
                     | Hit::SettingsField(_)
-                    | Hit::SettingsFolderPanel,
+                    | Hit::SettingsFolderPanel
+                    | Hit::SettingsShortcuts,
                 ) => {},
                 _ => {
                     self.toggle_settings();
@@ -338,7 +339,9 @@ impl App {
         if self.shortcuts.open {
             match self.hit_at(x, y) {
                 Some(Hit::ShortcutsPanel) => return true,
-                Some(Hit::ShortcutsToggle | Hit::ShortcutsClose) => {},
+                Some(
+                    Hit::ShortcutsToggle | Hit::ShortcutsClose | Hit::ShortcutRecord(_) | Hit::ShortcutDisable(_) | Hit::ShortcutReset(_),
+                ) => {},
                 _ => {
                     self.toggle_shortcuts();
                     return true;

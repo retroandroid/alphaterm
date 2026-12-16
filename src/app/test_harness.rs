@@ -81,6 +81,19 @@ impl App {
             "tab" => self.new_tab(),
             "ptab" => self.new_tab_with(Some(arg.to_string())),
             "settings" => self.toggle_settings(),
+            "shortcuts" => self.toggle_shortcuts(),
+            "record-shortcut" => {
+                if let Some(index) = crate::shortcuts::ACTIONS.iter().position(|a| a.id == arg) {
+                    self.start_shortcut_recording(index);
+                }
+            },
+            "bind-shortcut" => {
+                if let Some((id, keys)) = arg.split_once(' ')
+                    && let Some(index) = crate::shortcuts::ACTIONS.iter().position(|a| a.id == id)
+                {
+                    self.save_shortcut(index, vec![keys.to_string()]);
+                }
+            },
             "profile" => self.switch_profile(arg.to_string()),
             "edit" => self.start_edit(if arg == "shell" { Field::Shell } else { Field::ProfileName }),
             "fieldtype" => {

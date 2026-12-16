@@ -36,6 +36,11 @@ pub struct ShortcutsPanel {
     pub scroll: f32,
     /// Where the shortcuts panel was drawn last frame.
     pub rect: Option<Rect>,
+    /// Index in the shared action registry, while recording a replacement binding.
+    pub recording: Option<usize>,
+    pub message: Option<String>,
+    /// Suppress repeats until the captured key is released, even after saving.
+    pub swallowed_key: Option<winit::keyboard::Key>,
 }
 
 /// The profile menu under the new-tab arrow.

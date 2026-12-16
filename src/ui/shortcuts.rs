@@ -1,57 +1,13 @@
-//! The keyboard shortcuts panel.
+//! Visual shortcut editor, using the same action registry as keyboard dispatch.
 
-use super::painter::{Painter, PanelStyle};
+use super::painter::PanelStyle;
 use super::text::text_width;
 use crate::app::{App, Hit};
 use crate::config::with_alpha;
-use crate::draw::{Clip, DrawList, LAYER_CONTENT, LAYER_MODAL};
-use crate::font::{CellMetrics, FontSize, FontStyle};
+use crate::draw::{DrawList, LAYER_CONTENT, LAYER_MODAL};
+use crate::font::{CellMetrics, FontSize};
 use crate::layout::Rect;
-use crate::shortcuts::{SECTIONS, Section};
-
-/// Sizes of the panel's parts.
-struct Sizes {
-    pad: f32,
-    row_h: f32,
-    head_h: f32,
-    section_gap: f32,
-    title_h: f32,
-    pill_pad: f32,
-    key_gap: f32,
-    col_gap: f32,
-}
-
-impl Sizes {
-    /// (key column width, description width, height) of a column of sections.
-    fn measure(&self, secs: &[Section], ui: &CellMetrics) -> (f32, f32, f32) {
-        let mut key_w: f32 = 0.0;
-        let mut desc_w: f32 = 0.0;
-        let mut title_w: f32 = 0.0;
-        let mut h = 0.0;
-        for sec in secs {
-            title_w = title_w.max(text_width(sec.title, ui));
-            for (key, desc) in sec.items {
-                key_w = key_w.max(text_width(key, ui) + 2.0 * self.pill_pad);
-                desc_w = desc_w.max(text_width(desc, ui));
-            }
-            h += self.head_h + sec.items.len() as f32 * self.row_h + self.section_gap;
-        }
-        desc_w = desc_w.max(title_w - key_w - self.key_gap);
-        (key_w, desc_w, h)
-    }
-
-    /// Width of a panel showing these columns.
-    fn panel_width(&self, cols: &[&[Section]], ui: &CellMetrics) -> f32 {
-        let inner: f32 = cols
-            .iter()
-            .map(|c| {
-                let (k, d, _) = self.measure(c, ui);
-                k + self.key_gap + d
-            })
-            .sum();
-        2.0 * self.pad + inner + self.col_gap * (cols.len() as f32 - 1.0)
-    }
-}
+use crate::shortcuts::{self, ACTIONS};
 
 impl App {
     pub(super) fn draw_shortcuts(&mut self, list: &mut DrawList, hovered: &Option<Hit>) {
@@ -61,93 +17,136 @@ impl App {
         }
         let s = self.scale;
         let ui = self.fonts().metrics(FontSize::Ui);
-        let f = &self.frame;
-        let sz = Sizes {
-            pad: (20.0 * s).round(),
-            row_h: (ui.height + 9.0 * s).round(),
-            head_h: (ui.height + 14.0 * s).round(),
-            section_gap: (8.0 * s).round(),
-            title_h: (ui.height + 30.0 * s).round(),
-            pill_pad: (7.0 * s).round(),
-            key_gap: 14.0 * s,
-            col_gap: 36.0 * s,
-        };
-
-        // Two columns when they fit, otherwise one.
-        let half = SECTIONS.len().div_ceil(2);
-        let two: Vec<&[Section]> = vec![&SECTIONS[..half], &SECTIONS[half..]];
-        let avail_w = f.width - 24.0 * s;
-        let columns: Vec<&[Section]> = if sz.panel_width(&two, &ui) <= avail_w { two } else { vec![SECTIONS] };
-        let metrics: Vec<(f32, f32, f32)> = columns.iter().map(|c| sz.measure(c, &ui)).collect();
-        let content_h = metrics.iter().map(|m| m.2).fold(0.0, f32::max);
-        let panel_w = sz.panel_width(&columns, &ui).min(avail_w);
-        let full_h = sz.title_h + content_h + sz.pad * 0.5;
-        let bottom = f.status.y - 10.0 * s;
-        let top_limit = f.tabbar.bottom() + 10.0 * s;
-        let panel_h = full_h.min(bottom - top_limit).max(sz.title_h);
-        let panel = Rect::new((f.width - 12.0 * s - panel_w).round(), (bottom - panel_h).round(), panel_w.round(), panel_h.round());
-        let max_scroll = (full_h - panel_h).max(0.0);
+        let pad = 18.0 * s;
+        let width = (700.0 * s).min(self.frame.width - 24.0 * s);
+        let top = self.frame.tabbar.bottom() + 8.0 * s;
+        let bottom = self.frame.status.y - 10.0 * s;
+        let header_h = ui.height + 28.0 * s;
+        let message = self.shortcuts.message.as_deref().unwrap_or("Changes save immediately. Reset restores factory keys.");
+        let message_lines = wrap_message(message, width - 2.0 * pad, &ui);
+        let info_h = 2.0 * (ui.height + 6.0 * s) + message_lines.len() as f32 * (ui.height + 4.0 * s) + 10.0 * s;
+        let row_h = 2.0 * ui.height + 36.0 * s;
+        let section_h = ui.height + 20.0 * s;
+        let sections = ACTIONS.iter().enumerate().filter(|(i, spec)| *i == 0 || ACTIONS[*i - 1].section != spec.section).count();
+        let content_h = ACTIONS.len() as f32 * row_h + sections as f32 * section_h + 115.0 * s;
+        let height = (header_h + info_h + content_h).min(bottom - top).max(header_h);
+        let panel = Rect::new((self.frame.width - width - 12.0 * s).round(), top.round(), width.round(), height.round());
+        let body_top = panel.y + header_h + info_h;
+        let max_scroll = (content_h - (panel.bottom() - body_top)).max(0.0);
         self.shortcuts.scroll = self.shortcuts.scroll.min(max_scroll);
-        let scroll = self.shortcuts.scroll;
         self.shortcuts.rect = Some(panel);
 
         list.set_layer(LAYER_MODAL);
         let mut p = self.painter(list, hovered.as_ref());
         let radius = 12.0 * s;
-        let style = PanelStyle {
-            radius,
-            border_radius: radius + 1.0,
-            shadow_radius: radius,
-            shadows: 4,
-            shadow_alpha: 0.07,
-            background: with_alpha(p.theme.chrome_background, 0.98),
-        };
-        p.panel(panel, &style);
+        p.panel(
+            panel,
+            &PanelStyle {
+                radius,
+                border_radius: radius + 1.0,
+                shadow_radius: radius,
+                shadows: 4,
+                shadow_alpha: 0.07,
+                background: with_alpha(p.theme.chrome_background, 0.98),
+            },
+        );
         p.clip = panel.clip();
         p.hit(panel, Hit::ShortcutsPanel);
-
-        // Title row with a close button.
-        let header = Rect::new(panel.x, panel.y, panel.w, sz.title_h);
-        let (ty, close) = p.panel_header(header, sz.pad, "\u{f11c}", "Keyboard shortcuts", panel.w, Hit::ShortcutsClose);
-        let hint = "Esc to close";
-        let hint_w = p.text_width(hint);
-        p.text(close.x - 12.0 * s - hint_w, ty, hint, p.theme.chrome_dim, hint_w + 1.0);
-
-        // Sections.
-        let body = [panel.x, panel.y + sz.title_h, panel.right(), panel.bottom() - 4.0 * s];
-        let mut x = panel.x + sz.pad;
-        for (col, &(key_w, desc_w, _)) in columns.iter().zip(&metrics) {
-            let y = panel.y + sz.title_h + 6.0 * s - scroll;
-            draw_column(&mut p, &sz, col, x, y, key_w, desc_w, body);
-            x += key_w + sz.key_gap + desc_w + sz.col_gap;
+        p.panel_header(
+            Rect::new(panel.x, panel.y, panel.w, header_h),
+            pad,
+            "\u{f11c}",
+            "Keyboard shortcuts",
+            panel.w - 2.0 * pad,
+            Hit::ShortcutsClose,
+        );
+        let x = panel.x + pad;
+        let inner = panel.w - 2.0 * pad;
+        let profile = if self.config.profile.is_empty() { "Default" } else { &self.config.profile };
+        let y = panel.y + header_h + 4.0 * s;
+        p.text(x, y, &format!("Editing: {profile} (window shortcuts)"), p.theme.accent, inner);
+        p.text(x, y + ui.height + 6.0 * s, "Click a binding. Press keys. Esc cancels.", p.theme.chrome_dim, inner);
+        for (i, line) in message_lines.iter().enumerate() {
+            p.text(x, y + 2.0 * (ui.height + 6.0 * s) + i as f32 * (ui.height + 4.0 * s), line, p.theme.foreground, inner);
         }
-        if max_scroll > 0.0 && scroll < max_scroll {
-            p.scroll_hint(panel.right() - sz.pad, panel.bottom(), false);
+        p.separator(x, body_top - 4.0 * s, inner);
+
+        let body = [panel.x, body_top, panel.right(), panel.bottom() - 4.0 * s];
+        p.clip = body;
+        p.list.set_clip(body);
+        let mut y = body_top - self.shortcuts.scroll;
+        let mut section = "";
+        for (i, spec) in ACTIONS.iter().enumerate() {
+            if spec.section != section {
+                section = spec.section;
+                p.heading(x, y + 8.0 * s, section, inner);
+                y += section_h;
+            }
+            if y + row_h > body_top && y < panel.bottom() {
+                let recording = self.shortcuts.recording == Some(i);
+                p.text(x, y + 3.0 * s, spec.label, p.theme.foreground, inner);
+                let by = y + ui.height + 10.0 * s;
+                let disable_w = p.chip_width("Disable");
+                let reset_w = p.chip_width("Reset");
+                let binding_w = inner - disable_w - reset_w - 16.0 * s;
+                let r = Rect::new(x, by, binding_w.max(36.0 * s), p.chip_height());
+                let text = if recording { "Press keys...".into() } else { shortcuts::labels(&self.config.bindings, spec.action) };
+                let bg = if recording || p.is_hovered(&Hit::ShortcutRecord(i)) {
+                    with_alpha(p.theme.accent, 0.2)
+                } else {
+                    p.theme.chrome_highlight
+                };
+                let fg = if recording { p.theme.accent } else { p.theme.foreground };
+                p.fill(r, 6.0 * s, bg);
+                p.text(r.x + 10.0 * s, by + 5.0 * s, &text, fg, r.w - 20.0 * s);
+                p.hit(r, Hit::ShortcutRecord(i));
+                let bx = r.right() + 8.0 * s;
+                p.chip(bx, by, "Disable", false, Hit::ShortcutDisable(i));
+                p.chip(bx + disable_w + 8.0 * s, by, "Reset", false, Hit::ShortcutReset(i));
+            }
+            y += row_h;
         }
+        p.heading(x, y + 8.0 * s, "Mouse controls", inner);
+        p.text(x, y + ui.height + 20.0 * s, "Ctrl+click opens links; middle-click pastes.", p.theme.chrome_dim, inner);
+        p.text(x, y + 2.0 * ui.height + 28.0 * s, "Shift+drag selects in apps; drag dividers to resize.", p.theme.chrome_dim, inner);
+        if max_scroll > 0.0 {
+            let viewport = (body[3] - body[1]).max(1.0);
+            let thumb_h = (viewport * viewport / content_h).max(20.0 * s).min(viewport);
+            let thumb_y = body[1] + (viewport - thumb_h) * self.shortcuts.scroll / max_scroll;
+            p.list.rounded(panel.right() - 7.0 * s, thumb_y, 3.0 * s, thumb_h, 1.5 * s, with_alpha(p.theme.chrome_dim, 0.7));
+        }
+        p.list.set_clip(crate::draw::NO_CLIP);
         p.list.set_layer(LAYER_CONTENT);
         let hits = p.hits;
-        self.add_hits(hits);
+        // Clip interactive rows as well as drawing: hidden controls cannot intercept clicks.
+        for (r, hit) in hits {
+            if matches!(hit, Hit::ShortcutsPanel | Hit::ShortcutsClose) {
+                self.add_hit(r, hit);
+            } else {
+                let y0 = r.y.max(body_top);
+                let y1 = r.bottom().min(body[3]);
+                if y1 > y0 {
+                    self.add_hit(Rect::new(r.x, y0, r.w, y1 - y0), hit);
+                }
+            }
+        }
     }
 }
 
-/// One column of sections: a heading each, then key pills with their descriptions.
-#[allow(clippy::too_many_arguments)]
-fn draw_column(p: &mut Painter, sz: &Sizes, col: &[Section], x: f32, mut y: f32, key_w: f32, desc_w: f32, body: Clip) {
-    let s = p.s;
-    let ui = p.ui;
-    for sec in col.iter() {
-        p.text_with(x, y + sz.head_h - ui.height - 4.0 * s, sec.title, FontStyle::Bold, p.theme.accent, body, key_w + sz.key_gap + desc_w);
-        y += sz.head_h;
-        for (key, desc) in sec.items {
-            let pill_h = (ui.height + 6.0 * s).round();
-            let py = (y + (sz.row_h - pill_h) / 2.0).round();
-            let kw = p.text_width(key);
-            p.list.rect_clipped(x, py, kw + 2.0 * sz.pill_pad, pill_h, p.theme.chrome_highlight, 5.0 * s, body);
-            p.text_with(x + sz.pill_pad, py + 3.0 * s, key, FontStyle::Regular, p.theme.foreground, body, kw + 1.0);
-            let dy = y + ((sz.row_h - ui.height) / 2.0).round();
-            p.text_with(x + key_w + sz.key_gap, dy, desc, FontStyle::Regular, p.theme.palette[7], body, desc_w + 1.0);
-            y += sz.row_h;
+fn wrap_message(message: &str, width: f32, ui: &CellMetrics) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in message.split_whitespace() {
+        let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if !line.is_empty() && text_width(&candidate, ui) > width {
+            lines.push(std::mem::take(&mut line));
+            line.push_str(word);
+        } else {
+            line = candidate;
         }
-        y += sz.section_gap;
     }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }

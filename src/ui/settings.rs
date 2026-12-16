@@ -101,6 +101,8 @@ impl App {
         let mut y = body_top + 12.0 * s - scroll;
         y = self.settings_profiles(&mut p, &l, y);
         y = self.settings_general(&mut p, &l, y);
+        p.chip(l.x0, y, "Edit keyboard shortcuts", false, Hit::SettingsShortcuts);
+        y += p.chip_height() + 14.0 * s;
         y = settings_themes(&mut p, &l, y, &self.config.colors);
         y = self.settings_accent(&mut p, &l, y);
         y = self.settings_fonts(&mut p, &l, y);

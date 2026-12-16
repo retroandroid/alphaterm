@@ -43,9 +43,17 @@ impl App {
     }
 
     pub(super) fn reload_config(&mut self) {
-        let config = config::load(self.profile_pin.as_deref());
-        self.apply_config(config);
-        self.show_toast("Config reloaded");
+        match config::try_load(self.profile_pin.as_deref()) {
+            Ok(config) => {
+                self.apply_config(config);
+                self.show_toast("Config reloaded");
+            },
+            Err(err) => {
+                log::error!("Config reload failed: {err}");
+                self.shortcuts.message = Some(err.clone());
+                self.show_toast(format!("Config unchanged: {err}"));
+            },
+        }
     }
 
     /// Switch to new settings. Colors, fonts, cursor, blur and the folder panel change right

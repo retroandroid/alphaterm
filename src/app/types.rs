@@ -30,6 +30,9 @@ pub enum Hit {
     },
     ShortcutsToggle,
     ShortcutsClose,
+    ShortcutRecord(usize),
+    ShortcutDisable(usize),
+    ShortcutReset(usize),
     SettingsToggle,
     SettingsClose,
     /// The open appearance panel; swallows clicks.
@@ -48,6 +51,7 @@ pub enum Hit {
     SettingsDeleteProfile,
     SettingsField(Field),
     SettingsFolderPanel,
+    SettingsShortcuts,
     /// The open shortcuts panel; swallows clicks.
     ShortcutsPanel,
     /// The arrow next to the new-tab button.

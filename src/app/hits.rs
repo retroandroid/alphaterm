@@ -44,6 +44,9 @@ impl App {
             Hit::BlockCopy { pane, block } => self.copy_block_output(pane, Some(block)),
             Hit::BlockToggle { pane, block } => self.toggle_block(pane, block),
             Hit::ShortcutsToggle | Hit::ShortcutsClose => self.toggle_shortcuts(),
+            Hit::ShortcutRecord(i) => self.start_shortcut_recording(i),
+            Hit::ShortcutDisable(i) => self.save_shortcut(i, Vec::new()),
+            Hit::ShortcutReset(i) => self.reset_shortcut(i),
             Hit::ShortcutsPanel => {},
             hit @ (Hit::SettingsToggle
             | Hit::SettingsClose
@@ -61,6 +64,7 @@ impl App {
             | Hit::SettingsDeleteProfile
             | Hit::SettingsField(_)
             | Hit::SettingsFolderPanel) => self.activate_settings_hit(hit, window),
+            Hit::SettingsShortcuts => self.toggle_shortcuts(),
         }
     }
 

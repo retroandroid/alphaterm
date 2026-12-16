@@ -1,4 +1,4 @@
-//! Keyboard shortcuts and the shortcuts panel.
+//! Configurable shortcut dispatch and the visual shortcut editor.
 
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::{ClipboardType, TermMode};
@@ -8,50 +8,89 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use super::App;
 use super::helpers::spawn_detached;
+use crate::config;
 use crate::layout::Axis;
+use crate::shortcuts::{self, ACTIONS, Action, Chord};
 
 impl App {
-    /// Returns true when the key was a shortcut.
     pub(super) fn handle_shortcut(&mut self, event: &KeyEvent) -> bool {
-        let mods = self.modifiers;
         let key = event.key_without_modifiers();
-        let ctrl_shift = mods.control_key() && mods.shift_key() && !mods.alt_key() && !mods.super_key();
-        let only_shift = mods.shift_key() && !mods.control_key() && !mods.alt_key() && !mods.super_key();
-        let only_ctrl = mods.control_key() && !mods.shift_key() && !mods.alt_key() && !mods.super_key();
-        let only_alt = mods.alt_key() && !mods.shift_key() && !mods.control_key() && !mods.super_key();
+        if self.modifiers.is_empty() && key == Key::Named(NamedKey::Escape) && self.close_popup_on_escape() {
+            return true;
+        }
         let alt_screen = self.focused_pane().is_some_and(|p| p.state.lock().term.mode().contains(TermMode::ALT_SCREEN));
+        let Some(action) = shortcuts::matching_action(&self.config.bindings, &key, self.modifiers, alt_screen) else { return false };
+        self.run_shortcut(action)
+    }
 
-        if mods.is_empty() && key == Key::Named(NamedKey::Escape) && self.close_popup_on_escape() {
-            return true;
+    fn run_shortcut(&mut self, action: Action) -> bool {
+        match action {
+            Action::Copy => {
+                if self.copy_selection(ClipboardType::Clipboard) {
+                    self.show_toast("Copied");
+                }
+            },
+            Action::Paste => self.paste(ClipboardType::Clipboard),
+            Action::PasteSelection => self.paste(ClipboardType::Selection),
+            Action::NewTab => self.new_tab(),
+            Action::CloseTab => self.close_tab(self.active),
+            Action::ClosePane => {
+                if let Some(id) = self.focused_pane_id() {
+                    self.close_pane(id);
+                }
+            },
+            Action::NewWindow => self.open_new_window(),
+            Action::NextProfile => self.cycle_profile(),
+            Action::NextPane => self.cycle_pane(1),
+            Action::PreviousPane => self.cycle_pane(-1),
+            Action::MoveTabRight => self.move_tab(1),
+            Action::MoveTabLeft => self.move_tab(-1),
+            Action::PreviousPrompt => self.jump_prompt(-1),
+            Action::NextPrompt => self.jump_prompt(1),
+            Action::CopyOutput => {
+                if let Some(id) = self.focused_pane_id() {
+                    self.copy_block_output(id, None);
+                }
+            },
+            Action::ToggleSidebar => {
+                self.sidebar.visible = !self.sidebar.visible;
+                self.relayout();
+                self.focus_changed();
+            },
+            Action::FontIncrease => self.change_font_size(self.font_size + 1.0),
+            Action::FontDecrease => self.change_font_size(self.font_size - 1.0),
+            Action::FontReset => self.change_font_size(self.config.font.size),
+            Action::Split => self.split(None),
+            Action::SplitHorizontal => self.split(Some(Axis::Horizontal)),
+            Action::SplitVertical => self.split(Some(Axis::Vertical)),
+            Action::ToggleShortcuts => self.toggle_shortcuts(),
+            Action::ToggleSettings => self.toggle_settings(),
+            Action::NextTab => self.activate_tab((self.active + 1) % self.tabs.len().max(1)),
+            Action::PreviousTab => {
+                let n = self.tabs.len().max(1);
+                self.activate_tab((self.active + n - 1) % n);
+            },
+            Action::ScrollUp => self.scroll_focused(Scroll::Delta(1)),
+            Action::ScrollDown => self.scroll_focused(Scroll::Delta(-1)),
+            Action::ScrollPageUp => self.scroll_focused(Scroll::PageUp),
+            Action::ScrollPageDown => self.scroll_focused(Scroll::PageDown),
+            Action::ScrollTop => self.scroll_focused(Scroll::Top),
+            Action::ScrollBottom => self.scroll_focused(Scroll::Bottom),
+            Action::ReloadConfig => self.reload_config(),
+            Action::EditConfig => self.edit_config(),
+            Action::GoToTab(d) => {
+                let index = if d == 9 { self.tabs.len().saturating_sub(1) } else { d as usize - 1 };
+                if self.tabs.len() <= 1 || index >= self.tabs.len() {
+                    return false;
+                }
+                self.activate_tab(index);
+            },
+            Action::ProfileTab(d) => match self.menu_profile(d as usize - 1) {
+                Some(name) => self.new_tab_with(Some(name)),
+                None => self.show_toast(format!("No profile {d}")),
+            },
         }
-
-        if ctrl_shift {
-            return self.ctrl_shift_shortcut(&key);
-        }
-
-        if only_shift && !alt_screen {
-            match &key {
-                Key::Named(NamedKey::PageUp) => self.scroll_focused(Scroll::PageUp),
-                Key::Named(NamedKey::PageDown) => self.scroll_focused(Scroll::PageDown),
-                Key::Named(NamedKey::Insert) => self.paste(ClipboardType::Selection),
-                _ => return false,
-            }
-            return true;
-        }
-
-        if only_ctrl && !alt_screen {
-            match &key {
-                Key::Named(NamedKey::ArrowUp) => self.jump_prompt(-1),
-                Key::Named(NamedKey::ArrowDown) => self.jump_prompt(1),
-                _ => return false,
-            }
-            return true;
-        }
-
-        if only_alt {
-            return self.alt_digit_shortcut(&key);
-        }
-        false
+        true
     }
 
     /// Escape closes the profile menu, else the appearance panel, else the shortcuts panel.
@@ -73,93 +112,6 @@ impl App {
         false
     }
 
-    /// Ctrl+Shift shortcuts. Returns true when the key was one.
-    fn ctrl_shift_shortcut(&mut self, key: &Key) -> bool {
-        match key {
-            Key::Character(c) => match c.to_lowercase().as_str() {
-                "c" => {
-                    if self.copy_selection(ClipboardType::Clipboard) {
-                        self.show_toast("Copied");
-                    }
-                },
-                "v" => self.paste(ClipboardType::Clipboard),
-                "t" => self.new_tab(),
-                "q" => self.close_tab(self.active),
-                "w" => {
-                    if let Some(id) = self.focused_pane_id() {
-                        self.close_pane(id);
-                    }
-                },
-                "n" => self.open_new_window(),
-                "p" => self.cycle_profile(),
-                // Ctrl+Shift+1..9: a new tab with the profile at that place in the menu.
-                d @ ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") => {
-                    let n = d.parse::<usize>().unwrap_or(1) - 1;
-                    match self.menu_profile(n) {
-                        Some(name) => self.new_tab_with(Some(name)),
-                        None => self.show_toast(format!("No profile {}", n + 1)),
-                    }
-                },
-                "]" => self.cycle_pane(1),
-                "[" => self.cycle_pane(-1),
-                "." | ">" => self.move_tab(1),
-                "," | "<" => self.move_tab(-1),
-                "z" => self.jump_prompt(-1),
-                "x" => self.jump_prompt(1),
-                "g" => {
-                    if let Some(id) = self.focused_pane_id() {
-                        self.copy_block_output(id, None);
-                    }
-                },
-                "b" => {
-                    self.sidebar.visible = !self.sidebar.visible;
-                    self.relayout();
-                    self.focus_changed();
-                },
-                "=" | "+" => self.change_font_size(self.font_size + 1.0),
-                "-" | "_" => self.change_font_size(self.font_size - 1.0),
-                "|" | "\\" => self.split(Some(Axis::Horizontal)),
-                "/" | "?" => self.toggle_shortcuts(),
-                _ => return false,
-            },
-            Key::Named(named) => match named {
-                NamedKey::Enter => self.split(None),
-                NamedKey::ArrowRight => self.activate_tab((self.active + 1) % self.tabs.len().max(1)),
-                NamedKey::ArrowLeft => {
-                    let n = self.tabs.len().max(1);
-                    self.activate_tab((self.active + n - 1) % n);
-                },
-                NamedKey::ArrowUp => self.scroll_focused(Scroll::Delta(1)),
-                NamedKey::ArrowDown => self.scroll_focused(Scroll::Delta(-1)),
-                NamedKey::PageUp => self.scroll_focused(Scroll::PageUp),
-                NamedKey::PageDown => self.scroll_focused(Scroll::PageDown),
-                NamedKey::Home => self.scroll_focused(Scroll::Top),
-                NamedKey::End => self.scroll_focused(Scroll::Bottom),
-                NamedKey::Backspace => self.change_font_size(self.config.font.size),
-                NamedKey::F5 => self.reload_config(),
-                NamedKey::F2 => self.edit_config(),
-                _ => return false,
-            },
-            _ => return false,
-        }
-        true
-    }
-
-    /// Alt+1..8 switch to that tab and Alt+9 to the last one. Returns true when it switched.
-    fn alt_digit_shortcut(&mut self, key: &Key) -> bool {
-        if let Key::Character(c) = key
-            && let Some(d) = c.chars().next().and_then(|c| c.to_digit(10))
-        {
-            let index = if d == 9 { self.tabs.len().saturating_sub(1) } else { (d as usize).wrapping_sub(1) };
-            // Leave Alt+digit to the program unless there is a tab to switch to.
-            if (1..=9).contains(&d) && self.tabs.len() > 1 && index < self.tabs.len() {
-                self.activate_tab(index);
-                return true;
-            }
-        }
-        false
-    }
-
     /// Start another alphaterm window.
     fn open_new_window(&self) {
         if let Ok(exe) = std::env::current_exe() {
@@ -175,10 +127,82 @@ impl App {
 
     pub fn toggle_shortcuts(&mut self) {
         self.shortcuts.open = !self.shortcuts.open;
+        self.shortcuts.recording = None;
+        self.shortcuts.message = None;
         if self.shortcuts.open {
             self.settings.open = false;
         }
         self.shortcuts.scroll = 0.0;
         self.request_redraw();
+    }
+}
+
+impl App {
+    pub(super) fn start_shortcut_recording(&mut self, index: usize) {
+        if index >= ACTIONS.len() {
+            return;
+        }
+        self.shortcuts.recording = Some(index);
+        self.shortcuts.message = None;
+        self.request_redraw();
+    }
+
+    /// Capture before normal dispatch: no recorded key is sent to a terminal pane.
+    pub(super) fn record_shortcut(&mut self, event: &KeyEvent) {
+        let Some(index) = self.shortcuts.recording else { return };
+        let key = event.key_without_modifiers();
+        if key == Key::Named(NamedKey::Escape) {
+            self.shortcuts.swallowed_key = Some(key);
+            self.shortcuts.recording = None;
+            self.shortcuts.message = None;
+            self.request_redraw();
+            return;
+        }
+        // Ignore modifier-only events so Ctrl+Shift+T can be recorded naturally.
+        if matches!(
+            key,
+            Key::Named(NamedKey::Control | NamedKey::Shift | NamedKey::Alt | NamedKey::Super | NamedKey::Meta | NamedKey::AltGraph)
+        ) {
+            return;
+        }
+        let result = Chord::from_key(&key, self.modifiers)
+            .ok_or_else(|| "That key is not supported; try another combination".to_string())
+            .and_then(|chord| Chord::parse(&chord.label()));
+        self.shortcuts.swallowed_key = Some(key);
+        match result {
+            Ok(chord) => self.save_shortcut(index, vec![chord.label()]),
+            Err(err) => {
+                self.shortcuts.message = Some(err);
+                self.request_redraw();
+            },
+        }
+    }
+
+    /// Validate the whole effective map before writing, including inherited/default bindings.
+    pub(super) fn save_shortcut(&mut self, index: usize, keys: Vec<String>) {
+        let Some(spec) = ACTIONS.get(index) else { return };
+        let mut overrides = self.config.keybindings.clone();
+        overrides.insert(spec.id.to_string(), keys.clone());
+        if let Err(err) = shortcuts::resolve(&overrides) {
+            self.shortcuts.message = Some(err);
+            self.request_redraw();
+            return;
+        }
+        self.config_watch.ignore_own_save();
+        match config::save_keybinding(&self.config.profile, spec.id, keys) {
+            Ok(()) => {
+                self.shortcuts.recording = None;
+                self.shortcuts.message = Some(format!("Saved: {}", spec.label));
+                self.reload_active_profile();
+            },
+            Err(err) => self.shortcuts.message = Some(format!("Could not save shortcut: {err}")),
+        }
+        self.request_redraw();
+    }
+
+    pub(super) fn reset_shortcut(&mut self, index: usize) {
+        if let Some(spec) = ACTIONS.get(index) {
+            self.save_shortcut(index, spec.defaults.iter().map(|s| s.to_string()).collect());
+        }
     }
 }

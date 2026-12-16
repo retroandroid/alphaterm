@@ -244,6 +244,10 @@ impl ApplicationHandler<UserEvent> for App {
             },
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                if !focused {
+                    self.shortcuts.recording = None;
+                    self.shortcuts.swallowed_key = None;
+                }
                 if let Some(id) = self.focused_pane_id() {
                     self.report_focus(id, focused);
                 }
@@ -264,7 +268,19 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             },
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                if self.shortcuts.swallowed_key.as_ref() == Some(&event.key_without_modifiers()) {
+                    if event.state == ElementState::Released {
+                        self.shortcuts.swallowed_key = None;
+                    }
+                    return;
+                }
                 if event.state != ElementState::Pressed {
+                    return;
+                }
+                if self.shortcuts.recording.is_some() {
+                    if !event.repeat {
+                        self.record_shortcut(&event);
+                    }
                     return;
                 }
                 if self.settings.editing.is_some() {
@@ -272,6 +288,9 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 if self.handle_shortcut(&event) {
+                    return;
+                }
+                if self.shortcuts.open {
                     return;
                 }
                 let Some(pane) = self.focused_pane() else { return };

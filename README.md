@@ -60,6 +60,36 @@ To build it yourself, cross-compile from Linux with `./build-windows.sh` (needs 
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> (or the **Shortcuts** button in the status bar) to see every shortcut inside the app.
 
+The list is also a **visual shortcut editor**, reachable from **Appearance → Edit keyboard
+shortcuts**. Click an action's binding and press the new combination to replace it. Changes
+save immediately. **Escape** cancels recording, **Disable** releases that action's keys to
+terminal applications, and **Reset** restores its factory bindings. If a combination is
+already assigned, the editor shows the conflict and keeps the previous binding; disable or
+remap the other action first. Recording captures the keys without sending them to the shell.
+
+Bindings are saved under `[keybindings]`, or `[profiles.NAME.keybindings]` when a profile is
+active. They follow the **window's profile**, including when a tab has its own appearance
+profile. Each list replaces all bindings for that action; an empty list disables it, and an
+omitted action inherits the base settings or factory defaults. For example:
+
+```toml
+[keybindings]
+new_tab = ["Ctrl+Alt+T"]
+next_tab = ["Ctrl+Tab"]
+previous_tab = ["Ctrl+Shift+Tab"]
+split_vertical = ["Ctrl+Shift+D"]
+toggle_settings = ["Ctrl+Shift+S"]
+copy = []
+```
+
+Names ignore case. Supported modifiers are `Ctrl`, `Shift`, `Alt` and `Super` (`Cmd`/`Win`
+also work). Use letters, digits, `F1`–`F24`, or key names such as `PageUp`, `Left`, `Enter`,
+`Space`, `Equals`, `Minus`, `Slash`, and `Backslash`. Use `Ctrl+Shift+Equals` for the usual
+font-increase shortcut. Ordinary keys require a modifier; function keys can stand alone.
+Escape is reserved for canceling edits and closing panels. The editor lists every action
+with its current keys; the tables below describe the factory defaults. Invalid config
+reloads report the error and retain the last working settings.
+
 ### Tabs and windows
 
 | Keys | Action |
